@@ -3,9 +3,11 @@
 name: PR Gate
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened]
 
 jobs:
   authorize:
+    permissions:
+      pull-requests: write
     uses: paiml/.github/.github/workflows/pr-gate.yml@main
