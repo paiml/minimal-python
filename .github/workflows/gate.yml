@@ -1,0 +1,42 @@
+name: gate
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  gate:
+    runs-on: [self-hosted, clean-room, tier2, X64]
+    timeout-minutes: 10
+    steps:
+      - name: Refuse a fork head (skipped is not passing)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::fork-head pull request; paiml accepts no fork contributions"
+          exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Chapter 4 tests (the repo's own)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -m venv --clear "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet --no-cache-dir pytest==8.3.5
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -p no:cacheprovider -q chapter4
+      - name: Every example script parses
+        run: PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pyc" python3 -m compileall -q -f .
+      - name: Every notebook loads and has cells
+        run: |
+          find . -name '*.ipynb' -not -path './.git/*' > "$RUNNER_TEMP/notebooks"
+          [ -s "$RUNNER_TEMP/notebooks" ] || { echo "::error::no notebook found"; exit 1; }
+          while IFS= read -r nb; do
+            jq -es 'length == 1 and .[0].nbformat == 4 and (.[0].cells | type == "array" and length > 0)' "$nb" >/dev/null ||
+              { echo "::error::bad notebook $nb"; exit 1; }
+          done < "$RUNNER_TEMP/notebooks"
